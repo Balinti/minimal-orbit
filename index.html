@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Minimal Orbit - Free HTML5 Game</title>
+  <meta name="description" content="Play Minimal Orbit - Dodge incoming asteroids by tapping to swiftly change your orbit path under tight time limits.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0a0a1a">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Minimal Orbit - Free HTML5 Game">
+  <meta property="og:description" content="Play Minimal Orbit - Dodge incoming asteroids by tapping to swiftly change your orbit path under tight time limits.">
+  <meta property="og:url" content="https://balinti.github.io/minimal-orbit/">
+  <meta property="og:image" content="https://balinti.github.io/minimal-orbit/og.png">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Minimal Orbit - Free HTML5 Game">
+  <meta name="twitter:description" content="Play Minimal Orbit - Dodge incoming asteroids by tapping to swiftly change your orbit path under tight time limits.">
+  <meta name="twitter:image" content="https://balinti.github.io/minimal-orbit/og.png">
+
+  <!-- AdSense -->
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4099346100621490" crossorigin="anonymous"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #05050f;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      overflow: hidden;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      touch-action: none;
+    }
+    #game-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      max-height: 750px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+    #seo-block {
+      position: absolute;
+      left: -9999px;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+<div id="game-wrap">
+  <canvas id="c"></canvas>
+</div>
+
+<div id="seo-block" aria-hidden="true">
+  <h1>Minimal Orbit - Free HTML5 Game</h1>
+  <p>
+    Minimal Orbit is a free, no-download HTML5 one-tap reflex game playable directly in your browser on mobile or desktop.
+    Your player orbits a glowing core on two rings — INNER and OUTER. Tap, press Space, or press Enter to instantly
+    snap-swap between orbits. Danger arcs telegraph incoming strikes on each ring; time your swap perfectly for near-miss
+    bonuses, or grab energy orbs on the risky ring for high multipliers. The longer you survive, the faster and more
+    complex the patterns become. Chain near-misses to push your combo multiplier sky-high. Simple one-tap controls,
+    deep risk-reward strategy, and endless replayability make Minimal Orbit one of the best free HTML5 reflex games
+    online. No download needed — just tap to start. Challenge your friends with your high score!
+    Keywords: HTML5 game, one-tap game, orbit game, reflex game, no download game, free browser game, casual game,
+    mobile game, hyper-casual, arcade game.
+  </p>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+const LS_KEY = 'mosss_best';
+const TWO_PI = Math.PI * 2;
+
+// ─── Canvas Setup ────────────────────────────────────────────────────────────
+const wrap = document.getElementById('game-wrap');
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W = 0, H = 0, dpr = 1;
+let CX = 0, CY = 0;
+let R_INNER = 0, R_OUTER = 0;
+
+function resize() {
+  const rect = wrap.getBoundingClientRect();
+  W = Math.min(rect.width, 420);
+  H = Math.min(rect.height || window.innerHeight, 750);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  CX = W / 2;
+  CY = H / 2;
+  const base = Math.min(W, H) * 0.5;
+  R_INNER = base * 0.42;
+  R_OUTER = base * 0.68;
+}
+
+window.addEventListener('resize', () => { resize(); if (state !== 'playing') drawStatic(); });
+resize();
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let state = 'start';
+let best = parseInt(localStorage.getItem(LS_KEY) || '0', 10);
+
+// Player
+let playerRing = 'inner'; // 'inner' | 'outer'
+let playerAngle = -Math.PI / 2; // start at top
+let omega = 0; // current angular velocity (rad/s)
+
+// Game timing
+let survival = 0;
+let score = 0;
+let combo = 0;
+let maxCombo = 0;
+let nearChain = 0;
+let maxNearChain = 0;
+let totalOrbs = 0;
+let mult = 1;
+
+// Hue cycling
+let hue = 200;
+
+// Screen shake
+let shakeAmt = 0;
+let shakeDur = 0;
+let shakeT = 0;
+
+// Arcs (warnings + strikes)
+// { ring, a0, a1, phase: 'warn'|'strike'|'done', timer, lead, arcW, id }
+let arcs = [];
+let arcId = 0;
+let warnTimer = 0;
+let warnInterval = 1.05;
+
+// Orbs
+// { ring, angle, alive, anim }
+let orbs = [];
+let orbTimer = 0;
+let orbInterval = 2.4;
+
+// Particles
+// { x, y, vx, vy, life, maxLife, r, hue, alpha, type }
+let particles = [];
+
+// Stats for gameover
+let stats = { orbs: 0, nearChain: 0, maxCombo: 0 };
+
+// ─── Utility ─────────────────────────────────────────────────────────────────
+function wrapAngle(a) {
+  a = a % TWO_PI;
+  if (a < 0) a += TWO_PI;
+  return a;
+}
+
+function angleDiff(a, b) {
+  // signed diff a - b in [-PI, PI]
+  let d = (a - b) % TWO_PI;
+  if (d > Math.PI) d -= TWO_PI;
+  if (d < -Math.PI) d += TWO_PI;
+  return d;
+}
+
+function arcContains(a0, a1, angle) {
+  // a0..a1 canonical (a1 > a0, a1 - a0 <= TWO_PI)
+  let pt = wrapAngle(angle);
+  // test pt and pt+2PI
+  return (pt >= a0 && pt <= a1) || (pt + TWO_PI >= a0 && pt + TWO_PI <= a1);
+}
+
+function diffCurve(s) {
+  return Math.min(s / 70, 1);
+}
+
+function getOmega(s) {
+  return 1.85 + diffCurve(s) * 0.80;
+}
+
+function getLead(s) {
+  return Math.max(0.55, Math.min(0.90, 0.90 - 0.0045 * s));
+}
+
+function getArcW(s) {
+  return Math.max(0.55, Math.min(0.85, 0.55 + 0.0025 * s));
+}
+
+function getWarnInterval(s) {
+  return Math.max(0.55, Math.min(1.05, 1.05 - 0.004 * s));
+}
+
+function getOrbInterval(s) {
+  return Math.max(1.2, Math.min(2.4, 2.4 - 0.01 * s));
+}
+
+function getMult(c) {
+  return 1 + Math.floor(c / 3) * 0.5;
+}
+
+function getNearWindow(s) {
+  return Math.max(0.09, Math.min(0.16, 0.16 - 0.0008 * s));
+}
+
+// ─── Spawn Arcs ──────────────────────────────────────────────────────────────
+function choosePattern(s) {
+  // Returns { ring, centerAngle, width } for a warning
+  let ring;
+  if (s < 10) {
+    // simple: random ring
+    ring = Math.random() < 0.5 ? 'inner' : 'outer';
+  } else if (s < 25) {
+    // alternate bias: slightly bias toward current player ring for risk
+    ring = Math.random() < 0.6 ? playerRing : (playerRing === 'inner' ? 'outer' : 'inner');
+  } else if (s < 45) {
+    ring = Math.random() < 0.65 ? playerRing : (playerRing === 'inner' ? 'outer' : 'inner');
+  } else if (s < 70) {
+    ring = Math.random() < 0.55 ? playerRing : (playerRing === 'inner' ? 'outer' : 'inner');
+  } else {
+    ring = Math.random() < 0.5 ? 'inner' : 'outer';
+  }
+
+  // Center near player angle with offset
+  const offset = (Math.random() - 0.5) * Math.PI * 0.5;
+  let center = wrapAngle(playerAngle + offset);
+
+  const arcW = getArcW(survival);
+  const halfW = arcW / 2;
+
+  // canonical a0..a1
+  let a0 = wrapAngle(center - halfW);
+  let a1 = a0 + arcW;
+
+  return { ring, a0, a1 };
+}
+
+function spawnArc() {
+  const pattern = choosePattern(survival);
+  const lead = getLead(survival);
+
+  arcs.push({
+    ring: pattern.ring,
+    a0: pattern.a0,
+    a1: pattern.a1,
+    phase: 'warn',
+    timer: lead,
+    lead: lead,
+    strikeDur: 0.42,
+    id: arcId++
+  });
+
+  // Occasional double arc (s >= 25)
+  if (survival >= 25 && Math.random() < 0.25) {
+    const p2 = choosePattern(survival);
+    const l2 = getLead(survival);
+    arcs.push({
+      ring: p2.ring,
+      a0: p2.a0,
+      a1: p2.a1,
+      phase: 'warn',
+      timer: l2 * 0.7,
+      lead: l2 * 0.7,
+      strikeDur: 0.42,
+      id: arcId++
+    });
+  }
+}
+
+// ─── Spawn Orbs ──────────────────────────────────────────────────────────────
+function spawnOrb() {
+  // Bias toward dangerous ring (the one with active/upcoming arcs if any)
+  let dangerRing = null;
+  for (let a of arcs) {
+    if (a.phase === 'warn') { dangerRing = a.ring; break; }
+  }
+  let ring;
+  if (dangerRing) {
+    ring = Math.random() < 0.65 ? dangerRing : (dangerRing === 'inner' ? 'outer' : 'inner');
+  } else {
+    ring = Math.random() < 0.5 ? 'inner' : 'outer';
+  }
+
+  const angle = Math.random() * TWO_PI;
+  orbs.push({ ring, angle, alive: true, anim: 0 });
+}
+
+// ─── Particles ───────────────────────────────────────────────────────────────
+function spawnTrail(x, y, h) {
+  particles.push({
+    x, y,
+    vx: (Math.random() - 0.5) * 30,
+    vy: (Math.random() - 0.5) * 30,
+    life: 0.25, maxLife: 0.25,
+    r: 2 + Math.random() * 2,
+    hue: h, type: 'trail'
+  });
+}
+
+function spawnBurst(x, y, h, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * TWO_PI;
+    const spd = speed * (0.5 + Math.random() * 0.5);
+    particles.push({
+      x, y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      life: 0.5 + Math.random() * 0.3, maxLife: 0.8,
+      r: 2 + Math.random() * 3,
+      hue: h, type: 'burst'
+    });
+  }
+}
+
+function spawnDeath(x, y) {
+  for (let i = 0; i < 40; i++) {
+    const ang = Math.random() * TWO_PI;
+    const spd = 80 + Math.random() * 200;
+    particles.push({
+      x, y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      life: 0.8 + Math.random() * 0.6, maxLife: 1.4,
+      r: 2 + Math.random() * 5,
+      hue: Math.random() * 360, type: 'death'
+    });
+  }
+}
+
+function spawnSwap(x, y, h) {
+  spawnBurst(x, y, h, 12, 120);
+}
+
+// ─── Shake ────────────────────────────────────────────────────────────────────
+function triggerShake(amt, dur) {
+  shakeAmt = Math.max(shakeAmt, amt);
+  shakeDur = Math.max(shakeDur, dur);
+  shakeT = 0;
+}
+
+// ─── Collision ───────────────────────────────────────────────────────────────
+function checkCollision() {
+  for (let a of arcs) {
+    if (a.phase !== 'strike') continue;
+    if (a.ring !== playerRing) continue;
+    if (arcContains(a.a0, a.a1, playerAngle)) return true;
+  }
+  return false;
+}
+
+// ─── Swap / Input ─────────────────────────────────────────────────────────────
+// Track when each ring has an imminent warning (for early-swap combo break)
+function isEarlySwap() {
+  // Check if current ring has a warning arc where timer > (1 - 0.35) * lead
+  for (let a of arcs) {
+    if (a.phase !== 'warn') continue;
+    if (a.ring !== playerRing) continue;
+    if (!arcContains(a.a0, a.a1, playerAngle)) continue;
+    // ratio of lead remaining
+    const ratio = a.timer / a.lead;
+    if (ratio > 0.65) return true; // swapping before 0.35*lead elapsed = early
+  }
+  return false;
+}
+
+function isNearMiss() {
+  const nearW = getNearWindow(survival);
+  for (let a of arcs) {
+    if (a.phase !== 'warn') continue;
+    if (a.ring !== playerRing) continue;
+    if (!arcContains(a.a0, a.a1, playerAngle)) continue;
+    if (a.timer <= nearW) return true;
+  }
+  return false;
+}
+
+function doSwap() {
+  if (state !== 'playing') return;
+
+  const prevRing = playerRing;
+  playerRing = playerRing === 'inner' ? 'outer' : 'inner';
+
+  const r = playerRing === 'inner' ? R_INNER : R_OUTER;
+  const px = CX + Math.cos(playerAngle) * r;
+  const py = CY + Math.sin(playerAngle) * r;
+  const h = playerRing === 'inner' ? 180 : 300;
+
+  spawnSwap(px, py, h);
+
+  // Near-miss check (was about to be hit on old ring)
+  if (isNearMiss()) {
+    nearChain++;
+    maxNearChain = Math.max(maxNearChain, nearChain);
+    const nm = Math.floor(25 * nearChain * getMult(combo));
+    score += nm;
+    triggerShake(3, 0.15);
+  } else if (isEarlySwap()) {
+    // Early swap breaks combo
+    combo = 0;
+    mult = getMult(combo);
+    nearChain = 0;
+  } else {
+    nearChain = 0;
+  }
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+function handleInput() {
+  if (state === 'start') {
+    startGame();
+  } else if (state === 'playing') {
+    doSwap();
+  } else if (state === 'gameover') {
+    startGame();
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); handleInput(); });
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault();
+    handleInput();
+  }
+});
+
+// ─── Game Start / Over ────────────────────────────────────────────────────────
+function startGame() {
+  state = 'playing';
+  playerRing = 'inner';
+  playerAngle = -Math.PI / 2;
+  survival = 0;
+  score = 0;
+  combo = 0;
+  maxCombo = 0;
+  nearChain = 0;
+  maxNearChain = 0;
+  totalOrbs = 0;
+  mult = 1;
+  arcs = [];
+  orbs = [];
+  particles = [];
+  warnTimer = 0;
+  orbTimer = 0;
+  shakeAmt = 0;
+  shakeDur = 0;
+  shakeT = 0;
+  hue = 200;
+}
+
+function gameOver() {
+  state = 'gameover';
+  if (score > best) {
+    best = score;
+    localStorage.setItem(LS_KEY, best);
+  }
+  stats = { orbs: totalOrbs, nearChain: maxNearChain, maxCombo: maxCombo };
+  // death explosion at player position
+  const r = playerRing === 'inner' ? R_INNER : R_OUTER;
+  const px = CX + Math.cos(playerAngle) * r;
+  const py = CY + Math.sin(playerAngle) * r;
+  spawnDeath(px, py);
+  triggerShake(14, 0.55);
+}
+
+// ─── Update ───────────────────────────────────────────────────────────────────
+let lastT = 0;
+
+function update(dt) {
+  // Hue
+  hue = (hue + dt * 20) % 360;
+
+  // Shake
+  if (shakeDur > 0) {
+    shakeT += dt;
+    if (shakeT >= shakeDur) { shakeDur = 0; shakeAmt = 0; }
+  }
+
+  // Player movement
+  omega = getOmega(survival);
+  playerAngle = wrapAngle(playerAngle + omega * dt);
+
+  // Survival score
+  survival += dt;
+  score = Math.floor(survival * 10) + (score - Math.floor((survival - dt) * 10) > 0 ? score - Math.floor(survival * 10) : 0);
+  // Actually track score separately with orb/near additions already done
+  // Survival baseline:
+  const baseSurvival = Math.floor(survival * 10);
+
+  // Warn interval
+  warnInterval = getWarnInterval(survival);
+  warnTimer -= dt;
+  if (warnTimer <= 0) {
+    spawnArc();
+    warnTimer = warnInterval;
+  }
+
+  // Orbs
+  orbInterval = getOrbInterval(survival);
+  orbTimer -= dt;
+  if (orbTimer <= 0) {
+    spawnOrb();
+    orbTimer = orbInterval;
+  }
+
+  // Update arcs
+  for (let i = arcs.length - 1; i >= 0; i--) {
+    const a = arcs[i];
+    if (a.phase === 'warn') {
+      a.timer -= dt;
+      if (a.timer <= 0) {
+        a.phase = 'strike';
+        a.timer = a.strikeDur;
+      }
+    } else if (a.phase === 'strike') {
+      a.timer -= dt;
+      if (a.timer <= 0) {
+        arcs.splice(i, 1);
+      }
+    }
+  }
+
+  // Check near-miss passive (arc on current ring expires while player is in it)
+  // handled in swap; here just check for subtle shake on close call
+  for (let a of arcs) {
+    if (a.phase === 'strike' && a.ring === playerRing) {
+      if (arcContains(a.a0, a.a1, playerAngle)) {
+        // collision!
+        gameOver();
+        return;
+      } else {
+        // close pass — subtle shake
+        const minDist = Math.min(
+          Math.abs(angleDiff(playerAngle, a.a0)),
+          Math.abs(angleDiff(playerAngle, a.a1))
+        );
+        if (minDist < 0.25) {
+          triggerShake(2, 0.1);
+        }
+      }
+    }
+  }
+
+  // Update orbs
+  for (let i = orbs.length - 1; i >= 0; i--) {
+    const o = orbs[i];
+    if (!o.alive) { orbs.splice(i, 1); continue; }
+    o.anim += dt * 3;
+    if (o.ring === playerRing) {
+      const diff = Math.abs(angleDiff(playerAngle, o.angle));
+      if (diff < 0.18) {
+        // collect
+        o.alive = false;
+        combo++;
+        maxCombo = Math.max(maxCombo, combo);
+        mult = getMult(combo);
+        const pts = Math.floor(60 * mult);
+        score += pts;
+        totalOrbs++;
+        stats.orbs = totalOrbs;
+        const r = o.ring === 'inner' ? R_INNER : R_OUTER;
+        const px = CX + Math.cos(o.angle) * r;
+        const py = CY + Math.sin(o.angle) * r;
+        spawnBurst(px, py, 60, 10, 80);
+      }
+    }
+  }
+
+  // Trail particles
+  const r = playerRing === 'inner' ? R_INNER : R_OUTER;
+  const px = CX + Math.cos(playerAngle) * r;
+  const py = CY + Math.sin(playerAngle) * r;
+  if (Math.random() < 0.5) spawnTrail(px, py, playerRing === 'inner' ? 180 : 300);
+
+  // Update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.92;
+    p.vy *= 0.92;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+// ─── Draw ─────────────────────────────────────────────────────────────────────
+function drawBackground() {
+  // Dark gradient
+  const grad = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(W, H) * 0.7);
+  grad.addColorStop(0, `hsla(${hue},40%,12%,1)`);
+  grad.addColorStop(1, `hsla(${hue+30},20%,4%,1)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Vignette
+  const vig = ctx.createRadialGradient(CX, CY, Math.min(W, H) * 0.3, CX, CY, Math.max(W, H) * 0.8);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawCore() {
+  // Pulsing core
+  const pulse = 0.8 + 0.2 * Math.sin(Date.now() * 0.003);
+  const cg = ctx.createRadialGradient(CX, CY, 0, CX, CY, 18 * pulse);
+  cg.addColorStop(0, `hsla(${hue},100%,100%,1)`);
+  cg.addColorStop(0.4, `hsla(${hue},100%,80%,0.9)`);
+  cg.addColorStop(1, `hsla(${hue},80%,50%,0)`);
+  ctx.beginPath();
+  ctx.arc(CX, CY, 18 * pulse, 0, TWO_PI);
+  ctx.fillStyle = cg;
+  ctx.fill();
+
+  // Glow ring
+  ctx.beginPath();
+  ctx.arc(CX, CY, 6, 0, TWO_PI);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+
+function drawRings() {
+  // INNER ring (cyan)
+  const innerActive = playerRing === 'inner';
+  ctx.beginPath();
+  ctx.arc(CX, CY, R_INNER, 0, TWO_PI);
+  ctx.strokeStyle = innerActive
+    ? `hsla(180,100%,70%,0.6)` : `hsla(180,60%,40%,0.25)`;
+  ctx.lineWidth = innerActive ? 2.5 : 1.5;
+  ctx.stroke();
+
+  if (innerActive) {
+    // glow
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = 'hsla(180,100%,70%,0.7)';
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // OUTER ring (magenta)
+  const outerActive = playerRing === 'outer';
+  ctx.beginPath();
+  ctx.arc(CX, CY, R_OUTER, 0, TWO_PI);
+  ctx.strokeStyle = outerActive
+    ? `hsla(300,100%,70%,0.6)` : `hsla(300,60%,40%,0.25)`;
+  ctx.lineWidth = outerActive ? 2.5 : 1.5;
+  ctx.stroke();
+
+  if (outerActive) {
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = 'hsla(300,100%,70%,0.7)';
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // Labels
+  ctx.font = `bold ${Math.round(W * 0.028)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = `hsla(180,80%,75%,${innerActive ? 0.7 : 0.3})`;
+  ctx.fillText('INNER', CX + R_INNER + 22, CY + 14);
+  ctx.fillStyle = `hsla(300,80%,75%,${outerActive ? 0.7 : 0.3})`;
+  ctx.fillText('OUTER', CX + R_OUTER + 22, CY + 14);
+}
+
+function drawArcs() {
+  for (const a of arcs) {
+    const r = a.ring === 'inner' ? R_INNER : R_OUTER;
+    const ringHue = a.ring === 'inner' ? 180 : 300;
+    const t = Date.now() * 0.004;
+
+    if (a.phase === 'warn') {
+      // ratio: 0 = just spawned, 1 = about to strike
+      const ratio = 1 - a.timer / a.lead;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+      const alpha = 0.3 + 0.5 * ratio + 0.15 * pulse;
+
+      // Warn color: yellow->orange gradient as ratio increases
+      const warnHue = 55 - ratio * 20;
+      ctx.beginPath();
+      ctx.arc(CX, CY, r, a.a0, a.a1);
+      ctx.strokeStyle = `hsla(${warnHue},100%,65%,${alpha})`;
+      ctx.lineWidth = 6 + ratio * 4;
+      ctx.stroke();
+
+      // Outer glow
+      ctx.beginPath();
+      ctx.arc(CX, CY, r, a.a0, a.a1);
+      ctx.strokeStyle = `hsla(${warnHue},100%,80%,${alpha * 0.4})`;
+      ctx.lineWidth = 12 + ratio * 8;
+      ctx.stroke();
+
+    } else if (a.phase === 'strike') {
+      const ratio = 1 - a.timer / a.strikeDur;
+      const alpha = 0.85 + 0.15 * Math.sin(Date.now() * 0.01);
+
+      // Strike: bright red/white
+      ctx.beginPath();
+      ctx.arc(CX, CY, r, a.a0, a.a1);
+      ctx.strokeStyle = `hsla(0,100%,65%,${alpha})`;
+      ctx.lineWidth = 8;
+      ctx.stroke();
+
+      // White inner edge
+      ctx.beginPath();
+      ctx.arc(CX, CY, r, a.a0, a.a1);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.7})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Glow
+      ctx.shadowBlur = 16;
+      ctx.shadowColor = 'rgba(255,60,60,0.9)';
+      ctx.beginPath();
+      ctx.arc(CX, CY, r, a.a0, a.a1);
+      ctx.strokeStyle = `hsla(0,100%,70%,${alpha * 0.5})`;
+      ctx.lineWidth = 16;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+  }
+}
+
+function drawOrbs() {
+  for (const o of orbs) {
+    if (!o.alive) continue;
+    const r = o.ring === 'inner' ? R_INNER : R_OUTER;
+    const px = CX + Math.cos(o.angle) * r;
+    const py = CY + Math.sin(o.angle) * r;
+    const pulse = 1 + 0.18 * Math.sin(o.anim);
+    const orbR = 7 * pulse;
+    const og = ctx.createRadialGradient(px, py, 0, px, py, orbR * 1.5);
+    og.addColorStop(0, 'hsla(60,100%,95%,1)');
+    og.addColorStop(0.4, 'hsla(50,100%,80%,0.9)');
+    og.addColorStop(1, 'hsla(40,100%,60%,0)');
+    ctx.beginPath();
+    ctx.arc(px, py, orbR, 0, TWO_PI);
+    ctx.fillStyle = og;
+    ctx.fill();
+  }
+}
+
+function drawPlayer() {
+  const r = playerRing === 'inner' ? R_INNER : R_OUTER;
+  const px = CX + Math.cos(playerAngle) * r;
+  const py = CY + Math.sin(playerAngle) * r;
+  const ph = playerRing === 'inner' ? 180 : 300;
+
+  // Outline flash (subtle pulse)
+  const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.006);
+  ctx.beginPath();
+  ctx.arc(px, py, 10 + pulse * 3, 0, TWO_PI);
+  ctx.strokeStyle = `hsla(${ph},100%,80%,${0.3 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Main player dot
+  const pg = ctx.createRadialGradient(px, py, 0, px, py, 10);
+  pg.addColorStop(0, '#fff');
+  pg.addColorStop(0.5, `hsla(${ph},100%,80%,1)`);
+  pg.addColorStop(1, `hsla(${ph},80%,50%,0)`);
+  ctx.beginPath();
+  ctx.arc(px, py, 9, 0, TWO_PI);
+  ctx.fillStyle = pg;
+  ctx.fill();
+
+  // Bright center
+  ctx.beginPath();
+  ctx.arc(px, py, 3.5, 0, TWO_PI);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    const alpha = Math.max(0, p.life / p.maxLife);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * alpha, 0, TWO_PI);
+    ctx.fillStyle = `hsla(${p.hue},90%,70%,${alpha})`;
+    ctx.fill();
+  }
+}
+
+function drawHUD() {
+  const fs = Math.round(W * 0.04);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `bold ${fs}px 'Segoe UI', system-ui, sans-serif`;
+
+  // Score
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillText(score, 18, 18);
+
+  // Best
+  ctx.font = `${Math.round(fs * 0.7)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillText('BEST ' + best, 18, 18 + fs + 4);
+
+  // Combo / mult (right side)
+  ctx.textAlign = 'right';
+  if (combo > 0) {
+    ctx.font = `bold ${Math.round(fs * 0.9)}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillStyle = `hsla(60,100%,75%,0.9)`;
+    ctx.fillText('×' + mult.toFixed(1) + ' COMBO ' + combo, W - 18, 18);
+  }
+
+  if (nearChain > 0) {
+    ctx.font = `bold ${Math.round(fs * 0.75)}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillStyle = `hsla(0,100%,75%,0.85)`;
+    ctx.fillText('NEAR ×' + nearChain, W - 18, 18 + fs + 4);
+  }
+}
+
+function drawStartScreen() {
+  drawBackground();
+  drawCore();
+  drawRings();
+
+  const t = Date.now() * 0.001;
+
+  // Title
+  const titleSize = Math.round(W * 0.085);
+  ctx.font = `bold ${titleSize}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Shadow
+  ctx.fillStyle = `hsla(${hue+30},80%,30%,0.5)`;
+  ctx.fillText('MINIMAL', CX + 2, CY - titleSize - 12);
+  ctx.fillText('ORBIT', CX + 2, CY - 8);
+
+  ctx.fillStyle = `hsla(${hue},100%,85%,1)`;
+  ctx.fillText('MINIMAL', CX, CY - titleSize - 14);
+  ctx.fillStyle = `hsla(${hue+60},100%,90%,1)`;
+  ctx.fillText('ORBIT', CX, CY - 10);
+
+  // Subtitle
+  ctx.font = `${Math.round(W * 0.038)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(180,200,255,0.75)';
+  ctx.fillText('SNAP SWAP', CX, CY + titleSize * 0.3);
+
+  // Tap to start
+  const alpha = 0.6 + 0.4 * Math.sin(t * 2.5);
+  ctx.font = `${Math.round(W * 0.045)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+  ctx.fillText('TAP TO START', CX, CY + titleSize * 1.3);
+
+  // Best
+  if (best > 0) {
+    ctx.font = `${Math.round(W * 0.035)}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(255,215,80,0.7)';
+    ctx.fillText('BEST: ' + best, CX, CY + titleSize * 2.1);
+  }
+
+  // Instructions
+  ctx.font = `${Math.round(W * 0.03)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(150,180,220,0.55)';
+  ctx.fillText('Tap / Space / Enter to swap rings', CX, H - 60);
+  ctx.fillText('Avoid red strike arcs • Collect orbs', CX, H - 38);
+}
+
+function drawGameOverScreen() {
+  // Background dim
+  ctx.fillStyle = 'rgba(5,5,20,0.82)';
+  ctx.fillRect(0, 0, W, H);
+
+  const t = Date.now() * 0.001;
+  const fs = Math.round(W * 0.07);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Game Over title
+  ctx.font = `bold ${fs}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = `hsla(0,100%,70%,1)`;
+  ctx.fillText('GAME OVER', CX, CY - fs * 2.8);
+
+  // Score
+  ctx.font = `bold ${Math.round(fs * 1.3)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = '#fff';
+  ctx.fillText(score, CX, CY - fs * 1.2);
+
+  // Label
+  ctx.font = `${Math.round(fs * 0.45)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(200,200,255,0.6)';
+  ctx.fillText('SCORE', CX, CY - fs * 0.3);
+
+  // Best
+  if (score >= best) {
+    ctx.font = `bold ${Math.round(fs * 0.55)}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillStyle = `hsla(60,100%,70%,1)`;
+    ctx.fillText('★ NEW BEST!', CX, CY + fs * 0.35);
+  } else {
+    ctx.font = `${Math.round(fs * 0.45)}px 'Segoe UI', system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(255,215,80,0.7)';
+    ctx.fillText('BEST: ' + best, CX, CY + fs * 0.35);
+  }
+
+  // Stats
+  const sy = CY + fs * 1.2;
+  const statFs = Math.round(fs * 0.38);
+  ctx.font = `${statFs}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(160,200,240,0.75)';
+  ctx.fillText(`ORBS: ${stats.orbs}   MAX COMBO: ${stats.maxCombo}   NEAR ×${stats.nearChain}`, CX, sy);
+
+  // Tap to retry
+  const alpha = 0.6 + 0.4 * Math.sin(t * 2.5);
+  ctx.font = `bold ${Math.round(fs * 0.6)}px 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+  ctx.fillText('TAP TO RETRY', CX, CY + fs * 2.3);
+}
+
+function drawStatic() {
+  // Called outside game loop (resize etc)
+  drawBackground();
+  if (state === 'start') drawStartScreen();
+}
+
+function draw() {
+  // Shake transform
+  let sx = 0, sy = 0;
+  if (shakeDur > 0 && shakeAmt > 0) {
+    sx = (Math.random() - 0.5) * shakeAmt * 2;
+    sy = (Math.random() - 0.5) * shakeAmt * 2;
+  }
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  drawBackground();
+
+  if (state === 'playing') {
+    drawArcs();
+    drawRings();
+    drawOrbs();
+    drawCore();
+    drawParticles();
+    drawPlayer();
+    drawHUD();
+  } else if (state === 'start') {
+    drawParticles();
+    drawStartScreen();
+  } else if (state === 'gameover') {
+    drawArcs();
+    drawRings();
+    drawCore();
+    drawParticles();
+    drawGameOverScreen();
+  }
+
+  ctx.restore();
+}
+
+// ─── Score Tracking Fix ───────────────────────────────────────────────────────
+// Keep score as a running total (don't reset on each frame)
+// The survival baseline is recomputed; orb/near additions are incremental.
+// We need a clean approach: store `extraScore` separately from survival.
+let extraScore = 0;
+let prevSurvivalFloor = 0;
+
+// Patch startGame to reset these
+const _startGame = startGame;
+startGame = function() {
+  _startGame();
+  extraScore = 0;
+  prevSurvivalFloor = 0;
+};
+
+// Patch doSwap to use extraScore
+const _doSwap = doSwap;
+doSwap = function() {
+  if (state !== 'playing') return;
+
+  const prevRing = playerRing;
+  playerRing = playerRing === 'inner' ? 'outer' : 'inner';
+
+  const r = playerRing === 'inner' ? R_INNER : R_OUTER;
+  const px = CX + Math.cos(playerAngle) * r;
+  const py = CY + Math.sin(playerAngle) * r;
+  const h = playerRing === 'inner' ? 180 : 300;
+
+  spawnSwap(px, py, h);
+
+  if (isNearMiss()) {
+    nearChain++;
+    maxNearChain = Math.max(maxNearChain, nearChain);
+    const nm = Math.floor(25 * nearChain * getMult(combo));
+    extraScore += nm;
+    triggerShake(3, 0.15);
+  } else if (isEarlySwap()) {
+    combo = 0;
+    mult = getMult(combo);
+    nearChain = 0;
+  } else {
+    nearChain = 0;
+  }
+};
+
+// ─── Main Loop ────────────────────────────────────────────────────────────────
+function loop(ts) {
+  requestAnimationFrame(loop);
+
+  const dt = Math.min((ts - lastT) / 1000, 0.033);
+  lastT = ts;
+
+  hue = (hue + dt * 20) % 360;
+
+  if (state === 'playing') {
+    // Shake
+    if (shakeDur > 0) {
+      shakeT += dt;
+      if (shakeT >= shakeDur) { shakeDur = 0; shakeAmt = 0; }
+    }
+
+    // Player
+    omega = getOmega(survival);
+    playerAngle = wrapAngle(playerAngle + omega * dt);
+
+    // Survival
+    survival += dt;
+
+    // Warn spawning
+    warnInterval = getWarnInterval(survival);
+    warnTimer -= dt;
+    if (warnTimer <= 0) {
+      spawnArc();
+      warnTimer = warnInterval;
+    }
+
+    // Orbs
+    orbInterval = getOrbInterval(survival);
+    orbTimer -= dt;
+    if (orbTimer <= 0) {
+      spawnOrb();
+      orbTimer = orbInterval;
+    }
+
+    // Update arcs
+    for (let i = arcs.length - 1; i >= 0; i--) {
+      const a = arcs[i];
+      if (a.phase === 'warn') {
+        a.timer -= dt;
+        if (a.timer <= 0) {
+          a.phase = 'strike';
+          a.timer = a.strikeDur;
+        }
+      } else if (a.phase === 'strike') {
+        a.timer -= dt;
+        if (a.timer <= 0) {
+          arcs.splice(i, 1);
+        }
+      }
+    }
+
+    // Collision check
+    let hit = false;
+    for (let a of arcs) {
+      if (a.phase !== 'strike') continue;
+      if (a.ring !== playerRing) continue;
+      if (arcContains(a.a0, a.a1, playerAngle)) {
+        hit = true;
+        break;
+      } else {
+        const minDist = Math.min(
+          Math.abs(angleDiff(playerAngle, a.a0)),
+          Math.abs(angleDiff(playerAngle, a.a1))
+        );
+        if (minDist < 0.2) triggerShake(2, 0.1);
+      }
+    }
+    if (hit) {
+      gameOver();
+    }
+
+    // Orbs collection
+    for (let i = orbs.length - 1; i >= 0; i--) {
+      const o = orbs[i];
+      if (!o.alive) { orbs.splice(i, 1); continue; }
+      o.anim += dt * 3;
+      if (o.ring === playerRing) {
+        const diff = Math.abs(angleDiff(playerAngle, o.angle));
+        if (diff < 0.18) {
+          o.alive = false;
+          combo++;
+          maxCombo = Math.max(maxCombo, combo);
+          mult = getMult(combo);
+          const pts = Math.floor(60 * mult);
+          extraScore += pts;
+          totalOrbs++;
+          const or = o.ring === 'inner' ? R_INNER : R_OUTER;
+          const ox = CX + Math.cos(o.angle) * or;
+          const oy = CY + Math.sin(o.angle) * or;
+          spawnBurst(ox, oy, 60, 10, 80);
+        }
+      }
+    }
+
+    // Score = survival baseline + extra
+    score = Math.floor(survival * 10) + extraScore;
+
+    // Trail
+    const tr = playerRing === 'inner' ? R_INNER : R_OUTER;
+    const tpx = CX + Math.cos(playerAngle) * tr;
+    const tpy = CY + Math.sin(playerAngle) * tr;
+    if (Math.random() < 0.4) spawnTrail(tpx, tpy, playerRing === 'inner' ? 180 : 300);
+  } else if (state === 'gameover') {
+    // Shake decay
+    if (shakeDur > 0) {
+      shakeT += dt;
+      if (shakeT >= shakeDur) { shakeDur = 0; shakeAmt = 0; }
+    }
+  }
+
+  // Particles always update
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.90;
+    p.vy *= 0.90;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  draw();
+}
+
+// Remove the old update function from use — the loop handles everything
+// Start
+resize();
+requestAnimationFrame(function bootstrap(ts) {
+  lastT = ts;
+  requestAnimationFrame(loop);
+});
+
+})();
+</script>
+
+</body>
+</html>
